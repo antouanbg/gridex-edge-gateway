@@ -1,5 +1,37 @@
 # ROCK Pi E · MQTT · 2026-12-16
 
+## Внедряване на пилотния контролер / Pilot deployment
+
+**BG** · 16.12.2026, UTC. PR #26 е слята в main като f98f657. При първия
+опит около 17:46 проверката за идентичност на процеса веднага след старта
+завърши с код 15. Предишният файл бе върнат автоматично. Точната причина
+за неуспешната проверка не е установена. При повторението проверката изчака
+стартирането и сравни контролната сума на работещата програма с тествания
+файл. Активирана в 17:47:35, с една MQTT връзка, същия процес след 45 секунди,
+непроменена конфигурация и забранени записи към оборудването. Резервното
+копие е на контролера. Устройството и сървърите не са рестартирани.
+
+**EN** · 2026-12-16, UTC. PR #26 merged to main as f98f657. At approximately
+17:46 the immediate post-start process identity check returned code 15.
+Automatic rollback restored the previous binary. The exact reason for that
+check failure was not established. The second check waited for startup and
+verified the running executable against the tested binary. Active at 17:47:35,
+with one MQTT session, the same PID after 45 seconds, unchanged configuration
+and equipment writes disabled. The controller holds a private backup. Neither
+the board nor the servers rebooted.
+
+- ARM64 SHA-256 `9c2219e6f20c4071662646aa31395dd7ffda46ea5924eba03d9d26c5f3226e26`.
+- GrideX и OpenRemote записаха шестте показателя в 17:47:36 и 17:48:06 UTC.
+  Статусът е healthy. Няма потвърден имейл за възстановяване. Историческите
+  пропуски остават. Реалната връзка не е прекъсвана нарочно.
+- Both stores recorded all six metrics at 17:47:36 and 17:48:06 UTC. The
+  heartbeat is healthy. Recovery email delivery is unconfirmed. Historical
+  gaps remain. No outage was forced on the live connection.
+- При следващо обновяване проверете хеша на работещия файл след стартиране,
+  стабилен процес, един MQTT сокет и две нови серии в двете бази.
+- For future updates verify the executable hash after startup, stable process,
+  one MQTT socket and two fresh batches in both stores.
+
 ## Поправка в кода / Source fix · 2026-12-16
 
 **BG** · Собственикът поиска софтуерна поправка без рестарт. Няма промяна
@@ -50,7 +82,7 @@ ctest --test-dir build-rock --output-on-failure
   the test node journal grew from 8 to 16 records. The same process delivered
   health, node and system topics after broker recovery. No field hardware was used.
 
-### Пускане и връщане / Release and rollback
+### Първоначален план преди пускането / Original pre-deployment plan
 
 - След преглед и сливане в main проверете версията на кода. Помощните скриптове
   вече изискват main с новия клиент. Старият диагностичен клон е неподходящ.
@@ -63,7 +95,7 @@ ctest --test-dir build-rock --output-on-failure
   for rollback. During a separately approved maintenance window replace the
   binary and restart only the service. Verify fresh GrideX and OpenRemote
   timestamps and the recovery notification. Restore the saved pair if acceptance
-  fails. These field checks remain open.
+  fails. See the pilot deployment entry above for the outcome.
 
 ## Първоначална диагностика / Initial diagnosis
 
