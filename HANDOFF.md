@@ -2,6 +2,19 @@
 
 Repository / GitHub: `antouanbg/gridex-edge-gateway`
 
+## 2026-12-16 · ROCK Pi E MQTT outage / Прекъсване на MQTT
+
+**Поправено в кода, без внедряване / Source fixed, not deployed.**
+По искане на собственика поправката е само за възстановяване на телеметрията.
+Няма промяна на екрани, команди, права или защити. Физическият ROCK Pi
+не е рестартиран. След преглед и сливане в main остава пускане в одобрен
+прозорец и проверка на нови измервания в GrideX и OpenRemote.
+The owner requested telemetry recovery only. No UI, control, permission or
+safety changes. No restart on the physical ROCK Pi. The app owns the MQTT
+worker and renews failed TLS sessions. The December fix supersedes the older
+loop_start and feat/rock-temperature instructions. Field acceptance remains open.
+[Тестове и връщане / Tests and rollback](docs/ROCKPI_MQTT_INCIDENT_2026-12-16.md).
+
 ## Одобрение на нови функции — 2026-09-27
 
 Собственикът изисква конкретен въпрос и изрично потвърждение преди всяка

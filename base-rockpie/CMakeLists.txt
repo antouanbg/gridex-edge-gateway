@@ -15,7 +15,8 @@ add_library(gridex_rockpie_transport
     src/SystemTelemetry.cpp
 )
 target_include_directories(gridex_rockpie_transport PUBLIC include)
-target_link_libraries(gridex_rockpie_transport PUBLIC gridex_edge)
+find_package(Threads REQUIRED)
+target_link_libraries(gridex_rockpie_transport PUBLIC gridex_edge Threads::Threads)
 target_compile_features(gridex_rockpie_transport PUBLIC cxx_std_20)
 
 option(GRIDEX_ENABLE_PRIVATE_MQTT "Build private MQTT telemetry publisher" ON)
@@ -70,7 +71,6 @@ add_executable(gridex_rockpie_tests tests/test_northbound.cpp)
 target_link_libraries(gridex_rockpie_tests PRIVATE gridex_rockpie_transport)
 add_test(NAME gridex_rockpie_tests COMMAND gridex_rockpie_tests)
 
-find_package(Threads REQUIRED)
 add_executable(gridex_input_range_tests tests/test_input_range.cpp)
 target_link_libraries(gridex_input_range_tests PRIVATE gridex_rockpie_transport Threads::Threads)
 add_test(NAME gridex_input_range_tests COMMAND gridex_input_range_tests)
@@ -79,6 +79,23 @@ set_tests_properties(gridex_input_range_tests PROPERTIES TIMEOUT 15)
 add_executable(gridex_mqtt_health_tests tests/test_mqtt_health.cpp tests/mqtt_abi_without_flag.cpp)
 target_link_libraries(gridex_mqtt_health_tests PRIVATE gridex_rockpie_transport)
 add_test(NAME gridex_mqtt_health_tests COMMAND gridex_mqtt_health_tests)
+
+if(UNIX AND TARGET PkgConfig::MOSQUITTO)
+    find_program(GRIDEX_PYTHON python3)
+    find_program(GRIDEX_OPENSSL openssl)
+    if(GRIDEX_PYTHON AND GRIDEX_OPENSSL)
+        add_executable(gridex_mqtt_recovery_probe tests/mqtt_recovery_probe.cpp)
+        target_link_libraries(gridex_mqtt_recovery_probe PRIVATE gridex_rockpie_transport)
+        add_test(NAME gridex_mqtt_recovery_test COMMAND sh
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_mqtt_recovery.sh
+            ${GRIDEX_OPENSSL} ${GRIDEX_PYTHON}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_mqtt_recovery.py
+            $<TARGET_FILE:gridex_mqtt_recovery_probe>)
+        set_tests_properties(gridex_mqtt_recovery_test PROPERTIES TIMEOUT 65)
+    else()
+        message(STATUS "MQTT recovery test requires python3 and openssl")
+    endif()
+endif()
 
 add_executable(gridex_node_tcp_polling_tests tests/test_node_tcp_polling.cpp)
 target_link_libraries(gridex_node_tcp_polling_tests PRIVATE gridex_rockpie_transport Threads::Threads)

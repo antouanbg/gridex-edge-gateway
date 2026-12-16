@@ -4,6 +4,9 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -77,7 +80,13 @@ class MqttHealthPublisher {
     void* client_{nullptr};
     std::atomic_bool connected_{false};
     bool libraryInitialized_{false};
-    bool loopStarted_{false};
+    std::mutex clientMutex_;
+    std::condition_variable wake_;
+    std::atomic_bool stopping_{false};
+    std::thread worker_;
+    void run(const std::string& host, int port);
+    int runSession(const std::string& host, int port, bool& accepted);
+    bool publish(const std::string& topic, const std::string& payload, bool retain) noexcept;
     static void onConnect(void* client, void* context, int result) noexcept;
     static void onDisconnect(void* client, void* context, int result) noexcept;
 };

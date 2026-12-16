@@ -4,8 +4,6 @@
 set -eu
 
 [ "$(id -u)" -eq 0 ] || { echo 'Run with sudo on ROCK Pi.' >&2; exit 1; }
-repo="${GRIDEX_EDGE_REPO:-/home/antouan/gridex-edge-gateway}"
-source_dir="$repo"
 env_file=/etc/gridex/gridex-rockpie.env
 service_file=/etc/systemd/system/gridex-rockpie.service
 binary=/usr/local/bin/gridex_rockpie_service
@@ -35,17 +33,16 @@ openssl x509 -in "$crt" -pubkey -noout > /tmp/gridex-client-pub.$$
 openssl pkey -in "$key" -pubout | cmp -s - /tmp/gridex-client-pub.$$ || { rm -f /tmp/gridex-client-pub.$$; echo 'MQTT certificate/key mismatch.' >&2; exit 1; }
 rm -f /tmp/gridex-client-pub.$$
 
-if [ -d "$repo/.git" ]; then
-    git -C "$repo" fetch origin feat/rock-temperature
-    git -C "$repo" checkout feat/rock-temperature
-    git -C "$repo" pull --ff-only origin feat/rock-temperature
-else
-    source_dir=$(mktemp -d /tmp/gridex-edge-source.XXXXXX)
-    git clone --depth 1 --branch feat/rock-temperature https://github.com/antouanbg/gridex-edge-gateway.git "$source_dir"
-fi
+# Build the reviewed main branch without switching the operator's checkout.
+source_dir=$(mktemp -d /tmp/gridex-edge-source.XXXXXX)
+trap 'rm -rf "$source_dir"' EXIT
+git clone --depth 1 --branch main https://github.com/antouanbg/gridex-edge-gateway.git "$source_dir"
 if grep -q 'healthPublisher.pump();' "$source_dir/base-rockpie/src/main.cpp" ||
-   ! grep -q 'mosquitto_loop_start' "$source_dir/base-rockpie/src/MqttHealthPublisher.cpp"; then
-    [ "$source_dir" = "$repo" ] || rm -rf "$source_dir"
+   grep -q 'mosquitto_connect_async(' "$source_dir/base-rockpie/src/MqttHealthPublisher.cpp" ||
+   ! grep -q 'mosquitto_connect(' "$source_dir/base-rockpie/src/MqttHealthPublisher.cpp" ||
+   ! grep -q 'mosquitto_threaded_set(' "$source_dir/base-rockpie/src/MqttHealthPublisher.cpp" ||
+   ! grep -q 'mosquitto_loop(' "$source_dir/base-rockpie/src/MqttHealthPublisher.cpp"; then
+    # The EXIT trap removes the temporary checkout.
     echo 'Fetched an obsolete MQTT candidate; refusing activation.' >&2
     exit 1
 fi
@@ -53,7 +50,7 @@ fi
 build_dir=$(mktemp -d /tmp/gridex-rock-telemetry.XXXXXX)
 backup_dir=/var/backups/gridex-rock-telemetry-$(date +%Y%m%d%H%M%S)
 mkdir -p "$backup_dir"
-cleanup() { rm -rf "$build_dir"; [ "$source_dir" = "$repo" ] || rm -rf "$source_dir"; }
+cleanup() { rm -rf "$build_dir" "$source_dir"; }
 trap cleanup EXIT
 cmake -S "$source_dir/base-rockpie" -B "$build_dir" -DCMAKE_BUILD_TYPE=Release \
     -DGRIDEX_ENABLE_PRIVATE_MQTT=ON -DGRIDEX_REQUIRE_MQTT=ON
