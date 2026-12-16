@@ -1,5 +1,22 @@
 # CODEX_STATE.md
 
+## Следваща версия на Edge / Next Edge release · Store & Forward · 30 дни / 30 days
+
+[Задача №28 / Issue #28](https://github.com/antouanbg/gridex-edge-gateway/issues/28)
+· [Договор за възстановяване / Recovery draft](docs/TELEMETRY_JOURNAL_RECOVERY_V1.md)
+
+Решение от 16.12.2026 г. Задължително за следващата версия, без промени
+в текущата. Всички Edge контролери трябва да пазят 30 дни локална история
+на възлите и системните показатели, включително без връзка. След свързване
+попълват пропуските в GrideX и OpenRemote и известяват след проверка.
+Срокът се отнася само за локалния архив на Edge.
+
+Decision of 2026-12-16. Required for the next release, deferred for now.
+All Edge controllers must keep 30 days of node and system measurements
+locally, including while offline. After reconnecting, backfill gaps in
+GrideX and OpenRemote and notify after verification. The retention window
+applies only to local Edge storage.
+
 ## 2026-12-16 · ROCK Pi E MQTT
 
 **Внедрено на пилотния ROCK Pi E / Deployed on the pilot ROCK Pi E.**

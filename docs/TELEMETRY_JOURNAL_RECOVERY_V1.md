@@ -1,7 +1,15 @@
 # Telemetry journal recovery contract v1 / Договор v1 за възстановяване на telemetry journal
 
-**Status / Статус:** Draft for owner approval. This document defines a future
-data-recovery capability only. It neither enables it nor permits device control.
+**[Следваща версия / Next release · #28](https://github.com/antouanbg/gridex-edge-gateway/issues/28)**
+· 16.12.2026 · Store & Forward
+
+Планирано за следващата версия на всички Edge контролери. Срокът за локална
+история е 30 дни. Техническата схема остава проект за преглед преди реализация.
+Днешният клиент възстановява само текущата връзка.
+
+Scheduled for the next release across all Edge controllers. Local history
+covers 30 days. The technical design remains a draft for review before
+implementation. The deployed client restores only live delivery.
 
 ## English
 
@@ -22,7 +30,7 @@ to the backend, unlock writes or carry an inverter/BESS command.
 | Edge exporter | Read eligible records, publish outbound and retain its delivery checkpoint. | Device commands, driver changes and inbound control. |
 | Private MQTT broker | Transport authenticated record and acknowledgement messages. | Public listener and command channel. |
 | Backend recovery worker | Authenticate, validate, deduplicate and persist records before acknowledgement. | Direct OT access and device control. |
-| OpenRemote | Receive approved current summaries only. | Raw journal storage and acknowledgement authority. |
+| OpenRemote | Backfill approved historical metrics and preserve the latest reading. | Raw journal storage and acknowledgement authority. |
 
 ### Required v1 records
 
@@ -66,15 +74,18 @@ commissioning gate.
 The backend stores every accepted record in GrideX PostgreSQL/Timescale with
 `record_id` as the unique deduplication key, plus logical site/gateway IDs,
 observation time, ingestion time, kind, normalized payload and audit outcome.
-It commits this transaction before publishing an acknowledgement. OpenRemote
-receives only approved latest health/summary attributes after persistence; raw
-journal retention remains in PostgreSQL.
+The backend acknowledges only after commit. All controllers must retain a
+rolling 30 days of normalized node and system measurements even without MQTT.
+Size storage for configured sampling rates. Check capacity under load, after a
+restart and at the retention boundary. Report storage loss or expired gaps.
+A receipt must not shorten the window. Server retention is unchanged.
 
-The Edge retries unacknowledged records with bounded exponential backoff. It
-does not delete local journal files on an acknowledgement; existing bounded
-rotation remains the offline-retention mechanism. The first implementation must
-define behaviour when retention rotation occurs before acknowledgement and must
-surface that loss as an audit event.
+On reconnect, identify missing intervals and retry unacknowledged observations
+with bounded backoff alongside live data. Preserve UTC observation time and
+deduplicate across restarts. Backfill authorized historical measurements in
+GrideX and OpenRemote without overwriting newer values. Keep raw records in
+GrideX. Notify after verifying both histories. Report any remaining gaps
+separately. Never generate measurements for periods without recorded samples.
 
 ### Approval and acceptance criteria
 
@@ -85,7 +96,10 @@ The coordinated Edge and Backend Pull Requests must prove:
 2. no duplicate PostgreSQL records for one `recordId`;
 3. no export of endpoints, secrets, VPN data or control payloads;
 4. no MQTT command subscription or device write; and
-5. a valid OpenRemote summary only after durable backend persistence.
+5. 30 days of node and system history across downtime and restart, including
+   storage exhaustion and delayed acknowledgements at the retention boundary.
+6. Verify both histories and their latest readings before issuing a recovery
+   notification. Distinguish a partial recovery from a complete one.
 
 ## Български
 
@@ -107,7 +121,7 @@ write-ове и не се пренасят inverter/BESS команди.
 | Edge exporter | Чете допустими записи, публикува outbound и пази delivery checkpoint. | Device команди, driver промени и inbound control. |
 | Private MQTT broker | Пренася удостоверени record и acknowledgement съобщения. | Public listener и command channel. |
 | Backend recovery worker | Удостоверява, валидира, deduplicate-ва и пази записи преди acknowledgement. | Директен OT достъп и device control. |
-| OpenRemote | Получава само одобрени актуални summary данни. | Съхранение на raw journal и acknowledgement authority. |
+| OpenRemote | Попълва историята на разрешените показатели и запазва най-новата стойност. | Съхранение на суровия журнал и потвърждение към Edge. |
 
 ### Задължителни v1 записи
 
@@ -150,15 +164,19 @@ backend policy, а не от недоверено topic поле. Acknowledgemen
 Backend-ът пази всеки приет запис в GrideX PostgreSQL/Timescale с `record_id`
 като unique deduplication ключ, плюс логически site/gateway ID, време на
 наблюдение, време на приемане, kind, нормализиран payload и audit резултат.
-Той commit-ва транзакцията преди да публикува acknowledgement. OpenRemote
-получава само одобрени latest health/summary attributes след съхранението; raw
-journal retention остава в PostgreSQL.
+Сървърът потвърждава едва след траен запис. Всеки контролер пази локално
+последните 30 дни измервания на възлите и системни показатели, включително
+без MQTT. Изчислете мястото според честотата на измерване. Проверете капацитета
+при натоварване, рестарт и на границата на срока. Отбелязвайте загуби поради
+липса на място или изтекъл срок. Потвърждението не съкращава периода.
+Срокът за съхранение на сървъра остава непроменен.
 
-Edge повтаря непотвърдените записи с ограничен exponential backoff. Той не
-изтрива локални journal файлове при acknowledgement; съществуващото ограничено
-rotation остава механизмът за offline retention. Първата имплементация трябва
-да определи поведението при rotation преди acknowledgement и да отчете тази
-загуба като audit събитие.
+След свързване откривайте пропуските и повтаряйте непотвърдените записи с
+ограничено изчакване, успоредно с текущите данни. Запазете оригиналното време
+в UTC и предотвратявайте дублиране дори след рестарт. Попълнете разрешените
+исторически измервания в GrideX и OpenRemote, без да презаписвате по-нови
+стойности. Суровият журнал остава в GrideX. Известете след проверка в двете
+системи. Отбележете останалите пропуски отделно, без да създавате фиктивни данни.
 
 ### Одобрение и приемателни критерии
 
@@ -169,4 +187,7 @@ rotation остава механизмът за offline retention. Първат�
 2. липса на duplicate PostgreSQL записи за един `recordId`;
 3. липса на export на endpoints, secrets, VPN данни или control payload-и;
 4. липса на MQTT command subscription или device write; и
-5. валиден OpenRemote summary едва след устойчиво backend съхранение.
+5. 30 дни история на възлите и системните показатели при прекъсване и рестарт,
+   с тестове за запълнен диск и забавени потвърждения на границата на срока.
+6. Проверете двете истории и последните им стойности преди известяване.
+   Разграничавайте частичното от пълното възстановяване.
