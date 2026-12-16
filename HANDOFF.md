@@ -2,6 +2,12 @@
 
 Repository / GitHub: `antouanbg/gridex-edge-gateway`
 
+## 2026-12-16 · ROCK Pi E MQTT outage / Прекъсване на MQTT
+
+[Incident timeline, isolated reproduction and acceptance criteria / Хронология, изолиран тест и критерии за приемане](docs/ROCKPI_MQTT_INCIDENT_2026-12-16.md).
+The live process was left running with no changes. Cloud telemetry is still offline.
+Работещата услуга е запазена без промени. Телеметрията към сървъра остава прекъсната.
+
 ## Одобрение на нови функции — 2026-09-27
 
 Собственикът изисква конкретен въпрос и изрично потвърждение преди всяка
