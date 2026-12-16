@@ -1,6 +1,9 @@
 #include "gridex/rockpie/MqttHealthPublisher.hpp"
 
+#include <algorithm>
+#include <array>
 #include <chrono>
+#include <memory>
 #include <cmath>
 #include <ctime>
 #include <fstream>
@@ -12,6 +15,11 @@
 
 #ifdef GRIDEX_WITH_MOSQUITTO
 #include <mosquitto.h>
+#ifndef _WIN32
+#include <pthread.h>
+#include <signal.h>
+#include <sys/socket.h>
+#endif
 #endif
 
 namespace gridex::rockpie {
@@ -107,49 +115,23 @@ MqttHealthPublisher::MqttHealthPublisher(MqttHealthPublisherConfig config)
     if (config_.clientCertificateFile.empty() != config_.clientKeyFile.empty()) return;
     if (mosquitto_lib_init() != MOSQ_ERR_SUCCESS) return;
     libraryInitialized_ = true;
-    client_ = mosquitto_new(config_.clientId.empty() ? nullptr : config_.clientId.c_str(), true, this);
-    if (!client_) return;
-    const auto password = readSecretFile(config_.passwordFile);
-    const bool clientCertificatePair = !config_.clientCertificateFile.empty() || !config_.clientKeyFile.empty();
-    const bool tlsConfigured = mosquitto_tls_set(
-        static_cast<mosquitto*>(client_), config_.caFile.c_str(), nullptr,
-        clientCertificatePair ? config_.clientCertificateFile.c_str() : nullptr,
-        clientCertificatePair ? config_.clientKeyFile.c_str() : nullptr, nullptr) == MOSQ_ERR_SUCCESS;
-    const bool authConfigured = (config_.username.empty() && password.empty()) ||
-        mosquitto_username_pw_set(static_cast<mosquitto*>(client_),
-            config_.username.empty() ? nullptr : config_.username.c_str(),
-            password.empty() ? nullptr : password.c_str()) == MOSQ_ERR_SUCCESS;
-    const bool secure = mosquitto_tls_insecure_set(static_cast<mosquitto*>(client_), false) == MOSQ_ERR_SUCCESS;
-    mosquitto_connect_callback_set(static_cast<mosquitto*>(client_),
-        [](mosquitto* client, void* context, int result) {
-            MqttHealthPublisher::onConnect(client, context, result);
-        });
-    mosquitto_disconnect_callback_set(static_cast<mosquitto*>(client_),
-        [](mosquitto* client, void* context, int result) {
-            MqttHealthPublisher::onDisconnect(client, context, result);
-        });
-    // connect_async must be paired with loop_start, not a manually driven
-    // mosquitto_loop. The library enables its thread-safety mode for us.
-    if (!tlsConfigured || !authConfigured || !secure ||
-        mosquitto_connect_async(static_cast<mosquitto*>(client_), endpoint.host.c_str(), endpoint.port, 30) != MOSQ_ERR_SUCCESS ||
-        mosquitto_loop_start(static_cast<mosquitto*>(client_)) != MOSQ_ERR_SUCCESS) {
-        mosquitto_destroy(static_cast<mosquitto*>(client_));
-        client_ = nullptr;
-        return;
+    try {
+        worker_ = std::thread(&MqttHealthPublisher::run, this, endpoint.host, endpoint.port);
+    } catch (...) {
+        mosquitto_lib_cleanup();
+        throw;
     }
-    loopStarted_ = true;
 #endif
 }
 
 MqttHealthPublisher::~MqttHealthPublisher() {
 #ifdef GRIDEX_WITH_MOSQUITTO
-    if (client_) {
-        if (loopStarted_) {
-            (void)mosquitto_disconnect(static_cast<mosquitto*>(client_));
-            (void)mosquitto_loop_stop(static_cast<mosquitto*>(client_), false);
-        }
-        mosquitto_destroy(static_cast<mosquitto*>(client_));
+    {
+        std::lock_guard lock(clientMutex_);
+        stopping_ = true;
     }
+    wake_.notify_one();
+    if (worker_.joinable()) worker_.join();
     if (libraryInitialized_) mosquitto_lib_cleanup();
 #endif
 }
@@ -160,12 +142,105 @@ bool MqttHealthPublisher::configured() const noexcept {
 }
 
 bool MqttHealthPublisher::connected() const noexcept {
-#ifdef GRIDEX_WITH_MOSQUITTO
-    return client_ != nullptr && connected_;
-#else
-    return false;
-#endif
+    return connected_;
 }
+
+#ifdef GRIDEX_WITH_MOSQUITTO
+void MqttHealthPublisher::run(const std::string& host, int port) {
+#ifndef _WIN32
+    // OpenSSL may write to a reset socket while handling a TLS error. Handle
+    // EPIPE in this worker, without changing process-wide signal dispositions.
+    sigset_t blocked;
+    sigemptyset(&blocked);
+    sigaddset(&blocked, SIGPIPE);
+    if (pthread_sigmask(SIG_BLOCK, &blocked, nullptr) != 0) {
+        std::cerr << "{\"mqtt_signal_setup_failed\":true}\n";
+        return;
+    }
+#endif
+    constexpr std::array delays{5, 10, 30, 60};
+    std::size_t step = 0;
+    while (!stopping_) {
+        bool accepted = false;
+        const int result = runSession(host, port, accepted);
+        if (stopping_) break;
+        if (accepted) step = 0;
+        const int delay = delays[step];
+        std::cerr << "{\"mqtt_session_error\":" << result
+                  << ",\"retry_seconds\":" << delay << "}\n";
+        std::unique_lock lock(clientMutex_);
+        wake_.wait_for(lock, std::chrono::seconds(delay), [this] { return stopping_.load(); });
+        step = std::min(step + 1, delays.size() - 1);
+    }
+}
+
+int MqttHealthPublisher::runSession(const std::string& host, int port, bool& accepted) {
+    // Own the network loop. A fatal TLS error can terminate libmosquitto's
+    // automatic loop even though the gateway and local polling remain alive.
+    std::unique_ptr<mosquitto, decltype(&mosquitto_destroy)> session(
+        mosquitto_new(config_.clientId.c_str(), true, this), mosquitto_destroy);
+    auto* client = session.get();
+    if (!client) return MOSQ_ERR_NOMEM;
+    int rc = mosquitto_threaded_set(client, true);
+    if (rc != MOSQ_ERR_SUCCESS) return rc;
+    const bool mutualTls = !config_.clientCertificateFile.empty();
+    rc = mosquitto_tls_set(client, config_.caFile.c_str(), nullptr,
+        mutualTls ? config_.clientCertificateFile.c_str() : nullptr,
+        mutualTls ? config_.clientKeyFile.c_str() : nullptr, nullptr);
+    if (rc != MOSQ_ERR_SUCCESS) return rc;
+    rc = mosquitto_tls_insecure_set(client, false);
+    if (rc != MOSQ_ERR_SUCCESS) return rc;
+    const auto password = readSecretFile(config_.passwordFile);
+    if (!config_.passwordFile.empty() && password.empty()) return MOSQ_ERR_AUTH;
+    if (!config_.username.empty() || !password.empty()) {
+        rc = mosquitto_username_pw_set(client, config_.username.c_str(),
+                                      password.empty() ? nullptr : password.c_str());
+        if (rc != MOSQ_ERR_SUCCESS) return rc;
+    }
+    mosquitto_connect_callback_set(client, [](mosquitto* c, void* ctx, int result) {
+        MqttHealthPublisher::onConnect(c, ctx, result);
+    });
+    mosquitto_disconnect_callback_set(client, [](mosquitto* c, void* ctx, int result) {
+        MqttHealthPublisher::onDisconnect(c, ctx, result);
+    });
+    rc = mosquitto_connect(client, host.c_str(), port, 30);
+    if (rc != MOSQ_ERR_SUCCESS) return rc;
+#ifdef SO_NOSIGPIPE
+    // Darwin can deliver SIGPIPE outside the sending thread.
+    const int enabled = 1;
+    if (setsockopt(mosquitto_socket(client), SOL_SOCKET, SO_NOSIGPIPE,
+                   &enabled, sizeof(enabled)) != 0) return MOSQ_ERR_ERRNO;
+#endif
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!stopping_) {
+        rc = mosquitto_loop(client, 100, 1);
+        if (rc != MOSQ_ERR_SUCCESS) break;
+        if (connected_) {
+            accepted = true;
+        } else if (accepted || std::chrono::steady_clock::now() >= deadline) {
+            rc = accepted ? MOSQ_ERR_CONN_LOST : MOSQ_ERR_TIMEOUT;
+            break;
+        }
+    }
+    {
+        // Detach before destroying the session. Never hold this mutex across
+        // network I/O or callbacks. Producers can only enqueue on a live client.
+        std::lock_guard lock(clientMutex_);
+        connected_ = false;
+        client_ = nullptr;
+    }
+    if (stopping_) (void)mosquitto_disconnect(client);
+    return rc;
+}
+
+bool MqttHealthPublisher::publish(const std::string& topic, const std::string& payload,
+                                  bool retain) noexcept {
+    std::lock_guard lock(clientMutex_);
+    if (!client_ || !connected_ || stopping_) return false;
+    return mosquitto_publish(static_cast<mosquitto*>(client_), nullptr, topic.c_str(),
+        static_cast<int>(payload.size()), payload.c_str(), 1, retain) == MOSQ_ERR_SUCCESS;
+}
+#endif
 
 std::string MqttHealthPublisher::healthPayload(const EdgeHealthMessage& message) {
     std::ostringstream output;
@@ -243,8 +318,7 @@ bool MqttHealthPublisher::publishHealth(const EdgeHealthMessage& message) noexce
     if (!connected() || siteId.empty() || gatewayId.empty()) return false;
     const auto topic = config_.topicPrefix + "/sites/" + siteId + "/edge/" + gatewayId + "/health";
     const auto payload = healthPayload(message);
-    return mosquitto_publish(static_cast<mosquitto*>(client_), nullptr, topic.c_str(),
-        static_cast<int>(payload.size()), payload.c_str(), 1, true) == MOSQ_ERR_SUCCESS;
+    return publish(topic, payload, true);
 #else
     (void)message;
     return false;
@@ -261,8 +335,7 @@ bool MqttHealthPublisher::publishNodeTelemetry(
     const auto topic = config_.topicPrefix + "/sites/" + site + "/edge/" + gateway +
         "/nodes/" + std::to_string(slot) + "/telemetry";
     const auto payload = nodeTelemetryPayload(slot, sample);
-    return mosquitto_publish(static_cast<mosquitto*>(client_), nullptr, topic.c_str(),
-        static_cast<int>(payload.size()), payload.c_str(), 1, false) == MOSQ_ERR_SUCCESS;
+    return publish(topic, payload, false);
 #else
     (void)siteId;
     (void)gatewayId;
@@ -280,17 +353,21 @@ bool MqttHealthPublisher::publishSystemTelemetry(
     if (!connected() || site.empty() || gateway.empty() || samples.empty()) return false;
     const auto topic = config_.topicPrefix + "/sites/" + site + "/edge/" + gateway + "/system/telemetry";
     const auto payload = systemTelemetryPayload(gatewayId, bootId, sequence, samples);
-    return mosquitto_publish(static_cast<mosquitto*>(client_), nullptr, topic.c_str(), static_cast<int>(payload.size()), payload.c_str(), 1, false) == MOSQ_ERR_SUCCESS;
+    return publish(topic, payload, false);
 #else
     (void)siteId; (void)gatewayId; (void)bootId; (void)sequence; (void)samples; return false;
 #endif
 }
 
 #ifdef GRIDEX_WITH_MOSQUITTO
-void MqttHealthPublisher::onConnect(void*, void* context, int result) noexcept {
+void MqttHealthPublisher::onConnect(void* client, void* context, int result) noexcept {
     auto* publisher = static_cast<MqttHealthPublisher*>(context);
     if (publisher) {
-        publisher->connected_ = result == MOSQ_ERR_SUCCESS;
+        {
+            std::lock_guard lock(publisher->clientMutex_);
+            publisher->connected_ = result == MOSQ_ERR_SUCCESS && !publisher->stopping_;
+            publisher->client_ = publisher->connected_ ? client : nullptr;
+        }
         std::cerr << "{\"mqtt_connect_result\":" << result
                   << ",\"connected\":"
                   << (publisher->connected_ ? "true" : "false") << "}\n";

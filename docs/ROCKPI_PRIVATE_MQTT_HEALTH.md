@@ -17,6 +17,13 @@ no subscription, no MQTT command handler and no direct ESP32 MQTT path. The
 Site Router carries the TLS session across the per-site WireGuard tunnel. This
 does not create a route from the backend to OT/BESS.
 
+### Automatic recovery
+
+After a failed session the worker retries after 5, 10, 30 and then 60 seconds
+until the broker accepts it. Check `mqtt_session_error`, `retry_seconds`,
+then `mqtt_connect_result` and fresh received measurements.
+[Recovery test and rollout checks](ROCKPI_MQTT_INCIDENT_2026-12-16.md).
+
 ### Topics and payloads
 
 ```text
@@ -60,6 +67,13 @@ Publisher-ът приема **само** `mqtts://` broker URL с CA файл. �
 subscription, MQTT command handler или директен MQTT път от ESP32. Site Router
 пренася TLS сесията през WireGuard тунела за конкретния обект. Това не създава
 route от backend към OT/BESS.
+
+### Автоматично възстановяване
+
+След прекъсване клиентът опитва отново след 5, 10, 30 и после на всеки
+60 секунди до успешна връзка. Проверете `mqtt_session_error`, `retry_seconds`,
+след това `mqtt_connect_result` и получаването на нови измервания.
+[Тест за възстановяване и проверка при пускане](ROCKPI_MQTT_INCIDENT_2026-12-16.md).
 
 ### Topics и payload-и
 

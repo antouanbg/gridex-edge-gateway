@@ -1,5 +1,72 @@
 # ROCK Pi E · MQTT · 2026-12-16
 
+## Поправка в кода / Source fix · 2026-12-16
+
+**BG** · Собственикът поиска софтуерна поправка без рестарт. Няма промяна
+по физическото устройство, екраните, командите, защитите или правата.
+Приложението управлява една мрежова нишка. При отказ на връзката, грешка
+в TLS или прекъсване на MQTT тя освобождава клиента и прави нов опит след
+5, 10, 30 и след това по 60 секунди. След приет вход следващото прекъсване
+отново започва от 5 секунди. Времето за самото свързване се добавя към
+изчакването. Новата сесия използва същата самоличност и проверка на сертификата.
+Локалният журнал работи независимо. Няма възстановяване на пропуснати системни проби.
+
+**EN** · The owner requested a source repair without a restart. No live device,
+UI, commands, safety gates or access rights changed. One application worker
+owns the connection. Connection, TLS or MQTT failure releases the client and
+schedules a fresh attempt after 5, 10, 30 and then 60 seconds repeatedly.
+A successful CONNACK resets the delay. Connection time is additional. The
+session retains its identity and certificate checks. Local journaling continues
+independently. Missing system samples are not reconstructed.
+
+### Проверка / Verification
+
+- Старият код от 7f4916a не планира повторен опит в новия тест.
+  При междинната поправка рязко затваряне прекрати процеса със SIGPIPE.
+  Защитата е само в MQTT нишката и на сокета при macOS.
+- The regression test failed on 7f4916a with no retry. A TCP reset during
+  development also exposed SIGPIPE. The fix scopes protection to the MQTT
+  worker and, on macOS, the socket. It leaves process-wide handlers unchanged.
+- Debian ARM64, libmosquitto 2.0.21-1 · 9/9. macOS ARM64, libmosquitto 2.1.2 ·
+  9/9. macOS без MQTT / MQTT disabled · 8/8. Test dependencies are Python 3
+  with SSL, OpenSSL CLI and libmosquitto development headers.
+
+```sh
+cmake -S base-rockpie -B build-rock -DGRIDEX_REQUIRE_MQTT=ON
+cmake --build build-rock -j2
+ctest --test-dir build-rock -R gridex_mqtt_recovery_test --no-tests=error -V
+ctest --test-dir build-rock --output-on-failure
+```
+
+- Тестът проверява липсващ сървър при старт, грешно име в сертификата,
+  прекъсване и TCP reset, нови измервания с QoS 1 и спиране по време на изчакване.
+  В отделна изолирана проба с цялата услуга локалният журнал на тестовия
+  възел нарасна от 8 на 16 записа при спрян брокер. Същият процес изпрати
+  състояние, данни за възела и системни показатели след връщане на брокера.
+- The test covers startup without a broker, certificate name mismatch,
+  repeated close/reset, fresh QoS 1 measurements and shutdown during backoff.
+  A separate full-service run used a disposable mutual-TLS Mosquitto broker,
+  loopback endpoints and writes disabled. During an eight-second broker outage
+  the test node journal grew from 8 to 16 records. The same process delivered
+  health, node and system topics after broker recovery. No field hardware was used.
+
+### Пускане и връщане / Release and rollback
+
+- След преглед и сливане в main проверете версията на кода. Помощните скриптове
+  вече изискват main с новия клиент. Старият диагностичен клон е неподходящ.
+  Пускането изисква отделен прозорец за смяна на програмата и рестарт само
+  на услугата. Запазете предишния изпълним файл и конфигурацията за връщане.
+  Проверете нови времеви отметки в GrideX и OpenRemote и известието за възстановяване.
+- Review and merge to main before use. Both helper scripts now require the
+  updated client on main. Their source checks rejected the old and accepted
+  the fixed code. No live installer ran. Save the previous binary and configuration
+  for rollback. During a separately approved maintenance window replace the
+  binary and restart only the service. Verify fresh GrideX and OpenRemote
+  timestamps and the recovery notification. Restore the saved pair if acceptance
+  fails. These field checks remain open.
+
+## Първоначална диагностика / Initial diagnosis
+
 ## BG
 
 На 09.10.2026 в 19:09 UTC (22:09 българско време) Mac започва изключване.
